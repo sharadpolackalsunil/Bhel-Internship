@@ -91,7 +91,7 @@ Examples:
     parser.add_argument('--no-headless', action='store_true',
                         help='Show browser window')
     parser.add_argument('--branch', type=str, nargs='+',
-                        choices=['BTAD', 'BTAM', 'BTAI'],
+                        choices=['BTAD', 'BTAM', 'BTAI', 'BTCB', 'BTET', 'BTEL', 'BTCE', 'BTCD', 'BTCS'],
                         help='Scrape specific branches')
     parser.add_argument('--no-resume', action='store_true',
                         help='Start scraping from scratch')

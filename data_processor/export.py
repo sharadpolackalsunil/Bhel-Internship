@@ -8,6 +8,7 @@ Takes scraped result data and processes it into:
         - 'AI_DS' sheet (BTAD students)
         - 'AI_ML' sheet (BTAM students)
         - 'AI' sheet (BTAI students)
+        - 'CSBS' sheet (BTCB students)
 
 Extracts: enrollment, name, branch, semester, SGPA, CGPA,
           result status (pass/fail), grades, and subject details.
@@ -199,6 +200,7 @@ def export_to_excel(df, output_path=None):
         - AI_DS: BTAD students
         - AI_ML: BTAM students
         - AI: BTAI students
+        - CSBS: BTCB students
 
     Args:
         df: Processed DataFrame.

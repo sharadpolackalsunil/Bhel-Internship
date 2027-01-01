@@ -1,6 +1,7 @@
 """
 FastAPI Backend for MITS Gwalior Dashboard
-Serves scraped data (results, IUMS profiles, fees, academics) to the React frontend.
+Serves the published semester results to the React frontend. Personal details (IUMS
+profile, contact details, parents, fees) are deliberately never served.
 """
 
 import os
@@ -22,6 +23,13 @@ app.add_middleware(
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
+# Exported results file for each semester the dashboard can show
+SEMESTER_FILES = {
+    4: "results.csv",
+    5: "results_sem5.csv",
+}
+DEFAULT_SEMESTER = 4
+
 
 def read_csv_safe(filename):
     """Read a CSV file and return list of dicts. Returns [] if file missing."""
@@ -35,16 +43,51 @@ def read_csv_safe(filename):
 
 # ─── Results Endpoints ────────────────────────────────────────────
 
+def read_semester_results(semester):
+    """Read the results of one semester. 404 if the semester is not configured."""
+    if semester not in SEMESTER_FILES:
+        raise HTTPException(status_code=404, detail=f"Semester {semester} is not available")
+    return read_csv_safe(SEMESTER_FILES[semester])
+
+
+def _subjects(row):
+    """Collect the "<code> [T|P] Grade / Total Credit" columns a student has values in."""
+    subjects = []
+    for column, grade in row.items():
+        match = re.match(r"(\S+) \[([TP])\] Grade$", column)
+        if not match or not grade:
+            continue
+        code, kind = match.groups()
+        subjects.append({
+            "code": code,
+            "type": kind,
+            "credits": _safe_float(row.get(f"{code} [{kind}] Total Credit", "")) or 0,
+            "grade": grade,
+        })
+    return subjects
+
+
+@app.get("/api/semesters")
+def get_semesters():
+    """List the semesters and whether their results have been exported yet."""
+    return {
+        "default": DEFAULT_SEMESTER,
+        "semesters": [
+            {"semester": sem, "available": os.path.exists(os.path.join(DATA_DIR, filename))}
+            for sem, filename in SEMESTER_FILES.items()
+        ],
+    }
+
+
 @app.get("/api/results")
-def get_results():
-    """Return all scraped result data (simplified to key columns)."""
-    rows = read_csv_safe("results.csv")
+def get_results(semester: int = DEFAULT_SEMESTER):
+    """Return one semester's result data (simplified to key columns)."""
+    rows = read_semester_results(semester)
     simplified = []
     for r in rows:
         simplified.append({
             "enrollment": r.get("Enrollment_No", ""),
             "name": r.get("Student_Name", ""),
-            "father": r.get("Father_Name", ""),
             "branch": r.get("Branch", ""),
             "branch_code": r.get("Branch_Code", ""),
             "semester": r.get("Semester", ""),
@@ -55,14 +98,15 @@ def get_results():
             "total_marks": r.get("Total_Marks", ""),
             "max_marks": r.get("Max_Marks", ""),
             "rank": _safe_int(r.get("Rank", "")),
+            "subjects": _subjects(r),
         })
     return {"results": simplified, "total": len(simplified)}
 
 
 @app.get("/api/analytics")
-def get_analytics():
-    """Pre-compute analytics from results data."""
-    rows = read_csv_safe("results.csv")
+def get_analytics(semester: int = DEFAULT_SEMESTER):
+    """Pre-compute analytics from one semester's results data."""
+    rows = read_semester_results(semester)
     if not rows:
         return {"error": "No results data found"}
 
@@ -127,117 +171,6 @@ def get_analytics():
         "branch_averages": branch_averages,
         "sgpa_distribution": sgpa_distribution,
         "total_students": len(simplified),
-    }
-
-
-# ─── IUMS Student Endpoints ──────────────────────────────────────
-
-@app.get("/api/students")
-def get_students():
-    """Return list of IUMS students (profile summary)."""
-    profiles = read_csv_safe("iums_profile.csv")
-    academics = read_csv_safe("iums_academic.csv")
-
-    # Build a lookup for academic data
-    acad_lookup = {}
-    for a in academics:
-        acad_lookup[a.get("enrollment", "")] = a
-
-    students = []
-    for p in profiles:
-        enroll = p.get("enrollment", "")
-        acad = acad_lookup.get(enroll, {})
-        students.append({
-            "enrollment": enroll,
-            "name": p.get("profile_name", ""),
-            "branch": p.get("profile_branch", ""),
-            "programme": p.get("profile_programme", ""),
-            "cgpa": _safe_float(acad.get("overall_cgpa", "")),
-        })
-    return {"students": students}
-
-
-@app.get("/api/student/{enrollment}")
-def get_student_detail(enrollment: str):
-    """Return full details for a specific IUMS student."""
-    profiles = read_csv_safe("iums_profile.csv")
-    fees = read_csv_safe("iums_fee.csv")
-    academics = read_csv_safe("iums_academic.csv")
-
-    profile = next((p for p in profiles if p.get("enrollment", "") == enrollment), None)
-    fee = next((f for f in fees if f.get("enrollment", "") == enrollment), None)
-    academic = next((a for a in academics if a.get("enrollment", "") == enrollment), None)
-
-    if not profile:
-        raise HTTPException(status_code=404, detail="Student not found")
-
-    # Parse profile
-    profile_data = {
-        "name": profile.get("profile_name", ""),
-        "dob": profile.get("profile_dob", ""),
-        "father": profile.get("profile_father", ""),
-        "mother": profile.get("profile_mother", ""),
-        "gender": profile.get("profile_gender", ""),
-        "programme": profile.get("profile_programme", ""),
-        "branch": profile.get("profile_branch", ""),
-        "category": profile.get("profile_category", ""),
-        "email": profile.get("profile_email", ""),
-        "address": profile.get("profile_address", ""),
-        "city": profile.get("profile_city", ""),
-        "state": profile.get("profile_state", ""),
-        "pincode": profile.get("profile_pincode", ""),
-        "phone": profile.get("profile_phone", ""),
-        "admission_year": profile.get("profile_admission_year", "").replace(":", "").strip(),
-    }
-
-    # Parse fee data
-    fee_data = []
-    if fee:
-        seen = set()
-        for key, val in fee.items():
-            if key == "enrollment":
-                continue
-            # Extract semester name from key like "fee_1st Sem_status"
-            match = re.match(r"fee_(.+)_status", key)
-            if match:
-                sem_name = match.group(1)
-                if sem_name not in seen:
-                    seen.add(sem_name)
-                    year_key = f"fee_{sem_name}_year"
-                    fee_data.append({
-                        "semester": sem_name,
-                        "status": val,
-                        "year": fee.get(year_key, ""),
-                    })
-
-    # Parse academic data
-    academic_data = []
-    cgpa = None
-    if academic:
-        cgpa = _safe_float(academic.get("overall_cgpa", ""))
-        seen_sems = set()
-        for key, val in academic.items():
-            if key == "enrollment" or key == "overall_cgpa":
-                continue
-            match = re.match(r"sem_(\d+)_sgpa", key)
-            if match:
-                sem_num = match.group(1)
-                if sem_num not in seen_sems:
-                    seen_sems.add(sem_num)
-                    academic_data.append({
-                        "semester": int(sem_num),
-                        "sgpa": _safe_float(val),
-                        "session": academic.get(f"sem_{sem_num}_session", ""),
-                        "result": academic.get(f"sem_{sem_num}_result", ""),
-                    })
-        academic_data.sort(key=lambda x: x["semester"])
-
-    return {
-        "enrollment": enrollment,
-        "profile": profile_data,
-        "fees": fee_data,
-        "academic": academic_data,
-        "cgpa": cgpa,
     }
 
 

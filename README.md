@@ -52,12 +52,14 @@ npm install
 
 ### 4. Running the Dashboard
 
-You need two terminals to run the full stack:
+On Windows, double-click `start_dashboard.bat` to start everything and open the site.
+
+To start it by hand, use two terminals:
 
 **Terminal 1 (FastAPI Backend):**
 ```bash
 # From the project root directory (ensure venv is activated)
-python -m uvicorn api.main:app --host 0.0.0.0 --port 8001
+python -m uvicorn api.main:app --host 0.0.0.0 --port 8017
 ```
 
 **Terminal 2 (React Frontend):**
@@ -121,9 +123,9 @@ BHEL PROJECT/
 ## 📊 The Analytics Dashboard
 
 The React dashboard visualizes the extracted data into actionable insights:
-- **Results & Analytics**: Stat cards, SGPA distribution charts, branch averages, pass/fail donuts, and Top 10 department rankings.
+- **Results**: The main finding in words, a register of every grade in every subject, branch comparison, change since the previous semester, and a searchable student list with full mark sheets. One semester and branch filter controls the page.
 - **Student Profiles Grid**: Searchable, visual grid of all extracted students with their current standing.
-- **Detailed Drill-downs**: Clicking a student reveals their personal details, fee timelines, academic history, and a dynamically normalized line chart showcasing their SGPA vs. Running CGPA growth trajectory.
+- **Detailed Drill-downs**: Clicking a student shows their SGPA by semester, each grade against the branch average, and their position in the branch. Personal details and fees are never shown or served.
 
 ---
 

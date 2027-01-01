@@ -1,333 +1,192 @@
-import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
-  ResponsiveContainer, ReferenceLine
-} from 'recharts'
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { CartesianGrid, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import Segmented from '../components/Segmented'
+import Strip from '../components/Strip'
+import StripAxis from '../components/StripAxis'
+import SubjectComparison from '../components/SubjectComparison'
+import { branchName, fixed, mean, ordinal, outcomeText, signed } from '../lib/analysis'
+import { useResults } from '../lib/useResults'
 
-const API = 'http://localhost:8001/api'
-
-export default function StudentDetail() {
-  const { enrollment } = useParams()
-  const navigate = useNavigate()
-  const [data, setData] = useState(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    fetch(`${API}/student/${enrollment}`)
-      .then(r => r.json())
-      .then(d => {
-        setData(d)
-        setLoading(false)
-      })
-      .catch(() => setLoading(false))
-  }, [enrollment])
-
-  if (loading) {
-    return (
-      <div className="loading-spinner">
-        <div className="spinner"></div>
-      </div>
-    )
-  }
-
-  if (!data || !data.profile) {
-    return (
-      <div className="empty-state">
-        <div className="empty-icon">❌</div>
-        <p>Student not found</p>
-        <button className="back-btn" onClick={() => navigate('/students')}>
-          ← Back to Students
-        </button>
-      </div>
-    )
-  }
-
-  const { profile, fees, academic, cgpa } = data
-
-  // Compute growth insight
-  const growthInsight = (() => {
-    if (!academic || academic.length < 2) return null
-    const latest = academic[academic.length - 1]
-    const previous = academic[academic.length - 2]
-    if (!latest?.sgpa || !previous?.sgpa) return null
-    const diff = latest.sgpa - previous.sgpa
-    return {
-      diff: Math.abs(diff).toFixed(2),
-      direction: diff >= 0 ? 'up' : 'down',
-      label: diff >= 0 ? 'Improvement' : 'Decline',
-    }
-  })()
-
-  // Chart data (semester by semester)
-  let cumSum = 0
-  let count = 0
-  const chartData = (academic || []).map(a => {
-    if (a.sgpa) {
-      cumSum += a.sgpa
-      count += 1
-    }
-    return {
-      sem: `Sem ${a.semester}`,
-      sgpa: a.sgpa,
-      running_cgpa: count > 0 ? cumSum / count : null,
-      session: a.session,
-    }
-  })
-
-  // Compute dynamic Y-axis domain so chart is zoomed into the data range
-  const allValues = chartData.flatMap(d => [d.sgpa, d.running_cgpa]).filter(Boolean)
-  const minSgpa = allValues.length ? Math.min(...allValues) : 0
-  const maxSgpa = allValues.length ? Math.max(...allValues) : 10
-  const yMin = Math.max(0, minSgpa - 0.2)
-  const yMax = Math.min(10, maxSgpa + 0.2)
-
-  // Best & worst semester
-  const bestSem = academic && academic.length
-    ? academic.reduce((best, a) => (a.sgpa || 0) > (best.sgpa || 0) ? a : best, academic[0])
-    : null
-  const worstSem = academic && academic.length
-    ? academic.reduce((worst, a) => (a.sgpa || 0) < (worst.sgpa || 0) ? a : worst, academic[0])
-    : null
-
-  // Per-semester change
-  const semChanges = chartData.map((d, i) => {
-    if (i === 0) return { ...d, change: null }
-    const prev = chartData[i - 1].sgpa || 0
-    const curr = d.sgpa || 0
-    return { ...d, change: curr - prev }
-  })
-
+function GrowthTooltip({ active, payload, averageName }) {
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload
   return (
-    <>
-      <button className="back-btn fade-in" onClick={() => navigate('/students')}>
-        ← Back to Students
-      </button>
-
-      {/* ── Profile Header ── */}
-      <div className="profile-header fade-in delay-1">
-        <div className="profile-name">{profile.name}</div>
-        <div className="profile-enrollment">{enrollment} • {profile.programme}</div>
-        <div className="profile-meta">
-          <div className="profile-meta-item">
-            <span className="meta-label">Branch</span>
-            <span className="meta-value">{profile.branch || '—'}</span>
-          </div>
-          <div className="profile-meta-item">
-            <span className="meta-label">Gender</span>
-            <span className="meta-value">{profile.gender || '—'}</span>
-          </div>
-          <div className="profile-meta-item">
-            <span className="meta-label">DOB</span>
-            <span className="meta-value">{profile.dob || '—'}</span>
-          </div>
-          <div className="profile-meta-item">
-            <span className="meta-label">Admission Year</span>
-            <span className="meta-value">{profile.admission_year || '—'}</span>
-          </div>
-          {cgpa && (
-            <div className="profile-meta-item">
-              <span className="meta-label">Current CGPA</span>
-              <span className="meta-value" style={{ fontSize: '1.4rem', fontWeight: 900 }}>
-                {cgpa.toFixed(2)}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ── SGPA Growth Chart ── */}
-      {chartData.length > 0 && (
-        <div className="chart-card fade-in delay-2" style={{ marginBottom: 24 }}>
-          <h3 style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            📈 SGPA Growth Trajectory
-            {growthInsight && (
-              <span className={`growth-indicator ${growthInsight.direction}`}>
-                {growthInsight.direction === 'up' ? '▲' : '▼'} {growthInsight.diff} {growthInsight.label}
-              </span>
-            )}
-          </h3>
-          <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={chartData}>
-              <defs>
-                <linearGradient id="lineGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.2} />
-                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(99,102,241,0.1)" />
-              <XAxis dataKey="sem" tick={{ fontSize: 13, fontWeight: 600 }} />
-              <YAxis domain={[yMin, yMax]} tick={{ fontSize: 12 }} />
-              <Tooltip
-                contentStyle={{
-                  background: '#fff', border: '1px solid #e0e7ff',
-                  borderRadius: 12, boxShadow: '0 4px 14px rgba(0,0,0,0.08)'
-                }}
-                formatter={(value, name) => [value?.toFixed(2), name === 'sgpa' ? 'SGPA' : 'Running CGPA']}
-                labelFormatter={(label) => {
-                  const item = chartData.find(d => d.sem === label)
-                  return `${label} — ${item?.session || ''}`
-                }}
-              />
-              <Legend verticalAlign="top" height={36} iconType="circle" wrapperStyle={{ fontSize: '13px', fontWeight: 600 }} />
-              {/* Removed Final CGPA Reference Line */}
-              <Line
-                name="SGPA"
-                type="monotone"
-                dataKey="sgpa"
-                stroke="#6366f1"
-                strokeWidth={3}
-                dot={{ r: 6, fill: '#6366f1', stroke: '#fff', strokeWidth: 2 }}
-                activeDot={{ r: 8, fill: '#4f46e5' }}
-              />
-              <Line
-                name="Running CGPA"
-                type="monotone"
-                dataKey="running_cgpa"
-                stroke="#f59e0b"
-                strokeWidth={3}
-                dot={{ r: 6, fill: '#f59e0b', stroke: '#fff', strokeWidth: 2 }}
-                activeDot={{ r: 8, fill: '#d97706' }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-
-      {/* ── Semester-by-Semester Growth + Best/Worst ── */}
-      {academic && academic.length > 1 && (
-        <div className="stats-grid fade-in delay-2" style={{ marginBottom: 24 }}>
-          {bestSem && (
-            <div className="stat-card green">
-              <div className="stat-label">🏆 Best Semester</div>
-              <div className="stat-value">{bestSem.sgpa?.toFixed(2)}</div>
-              <div className="stat-sub">Sem {bestSem.semester} — {bestSem.session}</div>
-            </div>
-          )}
-          {worstSem && (
-            <div className="stat-card orange">
-              <div className="stat-label">📉 Weakest Semester</div>
-              <div className="stat-value">{worstSem.sgpa?.toFixed(2)}</div>
-              <div className="stat-sub">Sem {worstSem.semester} — {worstSem.session}</div>
-            </div>
-          )}
-          <div className="stat-card purple">
-            <div className="stat-label">Total Semesters</div>
-            <div className="stat-value">{academic.length}</div>
-            <div className="stat-sub">All {academic.every(a => a.result?.toUpperCase() === 'PASS') ? 'PASSED ✓' : 'with some backlogs'}</div>
-          </div>
-          <div className="stat-card teal">
-            <div className="stat-label">SGPA Range</div>
-            <div className="stat-value">{minSgpa.toFixed(2)} — {maxSgpa.toFixed(2)}</div>
-            <div className="stat-sub">Spread: {(maxSgpa - minSgpa).toFixed(2)} pts</div>
-          </div>
-        </div>
-      )}
-
-      {/* ── CGPA + Growth Highlight ── */}
-      <div className="profile-sections fade-in delay-2">
-        {cgpa && (
-          <div className="cgpa-highlight">
-            <div className="cgpa-value">{cgpa.toFixed(2)}</div>
-            <div className="cgpa-label">Overall CGPA</div>
-            {growthInsight && (
-              <div style={{ marginTop: 8, fontSize: '0.85rem', opacity: 0.85 }}>
-                {growthInsight.direction === 'up' ? '📈' : '📉'}{' '}
-                {growthInsight.diff} points {growthInsight.label.toLowerCase()} from last semester
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ── Personal Details ── */}
-        <div className="section-card">
-          <h3>👤 Personal Details</h3>
-          <div className="info-grid">
-            <InfoItem label="Father's Name" value={profile.father} />
-            <InfoItem label="Mother's Name" value={profile.mother} />
-            <InfoItem label="Category" value={profile.category} />
-            <InfoItem label="Email" value={profile.email} />
-            <InfoItem label="Phone" value={profile.phone} />
-            <InfoItem label="City" value={profile.city} />
-            <InfoItem label="State" value={profile.state} />
-            <InfoItem label="Pincode" value={profile.pincode} />
-          </div>
-          {profile.address && (
-            <div style={{ marginTop: 16 }}>
-              <InfoItem label="Address" value={profile.address} />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ── Fee Status + Academic History ── */}
-      <div className="profile-sections fade-in delay-3">
-        {/* Fee Status */}
-        <div className="section-card">
-          <h3>💰 Fee Status</h3>
-          {fees && fees.length > 0 ? (
-            <div className="fee-timeline">
-              {fees.map((f, i) => (
-                <div className="fee-item" key={i}>
-                  <div className="fee-sem">{f.semester}</div>
-                  <div className="fee-year">{f.year}</div>
-                  <span className={`badge ${f.status?.toLowerCase().includes('submitted') ? 'paid' : 'unpaid'}`}>
-                    {f.status || 'Unknown'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p style={{ color: '#94a3b8', fontSize: '0.85rem' }}>No fee data available</p>
-          )}
-        </div>
-
-        {/* Academic History */}
-        <div className="section-card">
-          <h3>🎓 Academic History</h3>
-          {academic && academic.length > 0 ? (
-            <div className="data-table-wrapper" style={{ border: 'none', boxShadow: 'none' }}>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Sem</th>
-                    <th>Session</th>
-                    <th>SGPA</th>
-                    <th>Result</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {academic.map((a, i) => (
-                    <tr key={i}>
-                      <td style={{ fontWeight: 700 }}>{a.semester}</td>
-                      <td style={{ fontSize: '0.82rem', color: '#64748b' }}>{a.session}</td>
-                      <td style={{ fontWeight: 800, color: '#6366f1', fontSize: '1.05rem' }}>
-                        {a.sgpa?.toFixed(2)}
-                      </td>
-                      <td>
-                        <span className={`badge ${a.result?.toUpperCase() === 'PASS' ? 'pass' : 'fail'}`}>
-                          {a.result}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p style={{ color: '#94a3b8', fontSize: '0.85rem' }}>No academic data available</p>
-          )}
-        </div>
-      </div>
-    </>
+    <div className="tooltip">
+      <strong>{d.label}</strong>
+      <span>SGPA {fixed(d.sgpa)}</span>
+      <span>{averageName} so far {fixed(d.running)}</span>
+    </div>
   )
 }
 
-function InfoItem({ label, value }) {
+function Growth({ history, averageName }) {
+  const values = history.map(h => h.sgpa)
+  const low = Math.max(0, Math.floor(Math.min(...values)))
+  const high = Math.min(10, Math.ceil(Math.max(...values) + 0.2))
   return (
-    <div className="info-item">
-      <div className="info-label">{label}</div>
-      <div className="info-value">{value || '—'}</div>
+    <figure>
+      <figcaption>
+        <h2>SGPA by semester</h2>
+        <ul className="legend"><li><i className="key-line solid" />SGPA</li><li><i className="key-line light" />{averageName} so far</li></ul>
+      </figcaption>
+      <ResponsiveContainer width="100%" height={290}>
+        <LineChart data={history} margin={{ top: 24, right: 20, left: 0, bottom: 4 }}>
+          <CartesianGrid vertical={false} stroke="var(--rule)" />
+          <XAxis dataKey="label" padding={{ left: 32, right: 32 }} tick={{ fill: 'var(--ink-2)', fontSize: 13 }} tickLine={false} axisLine={{ stroke: 'var(--axis)' }} />
+          <YAxis domain={[low, high]} ticks={Array.from({ length: high - low + 1 }, (_, i) => low + i)} width={30} tick={{ fill: 'var(--ink-2)', fontSize: 13 }} tickLine={false} axisLine={false} />
+          <Tooltip isAnimationActive={false} cursor={{ stroke: 'var(--axis)' }} content={<GrowthTooltip averageName={averageName} />} />
+          <Line dataKey="running" stroke="#8a9aac" strokeWidth={2} dot={false} activeDot={false} isAnimationActive={false} />
+          <Line dataKey="sgpa" stroke="var(--g8)" strokeWidth={2} dot={{ r: 5, fill: 'var(--g8)', stroke: '#fff', strokeWidth: 2 }} isAnimationActive={false}>
+            <LabelList dataKey="sgpa" position="top" offset={10} formatter={v => fixed(v)} fill="var(--ink)" fontSize={14} />
+          </Line>
+        </LineChart>
+      </ResponsiveContainer>
+    </figure>
+  )
+}
+
+function Profile({ enrollment, results }) {
+  const navigate = useNavigate()
+
+  // Semesters with subject grades, newest first
+  const published = Object.keys(results).map(Number).sort((a, b) => b - a)
+    .map(semester => ({ semester, students: results[semester], student: results[semester].find(s => s.enrollment === enrollment) }))
+    .filter(p => p.student && p.student.outcome !== 'none')
+  const [chosen, setChosen] = useState(published[0]?.semester)
+  const shown = published.find(p => p.semester === chosen)
+  const newest = published[0]
+
+  const taken = [...published].reverse()
+  const history = taken.map((p, i) => ({
+    semester: p.semester,
+    sgpa: p.student.sgpa,
+    passed: p.student.outcome !== 'fail',
+    outcome: outcomeText(p.student),
+    label: `Sem ${p.semester}`,
+    running: mean(taken.slice(0, i + 1).map(s => s.student.sgpa)),
+  }))
+  // Only a full record from semester 1 gives a CGPA; otherwise it is just an average
+  const complete = history.every((h, i) => h.semester === i + 1)
+  const averageName = complete ? 'CGPA' : 'Average'
+  const last = history.at(-1)
+  const before = history.at(-2)
+  const change = before ? last.sgpa - before.sgpa : null
+  const best = history.reduce((a, b) => (!a || b.sgpa > a.sgpa ? b : a), null)
+
+  const branch = newest?.student.branch
+  const inBranch = (p) => p.students.filter(s => s.branch === p.student.branch && s.outcome !== 'none')
+  const name = newest?.student.name || enrollment
+
+  return (
+    <div className="wrap page">
+      <Link className="back" to="/students">All student profiles</Link>
+
+      <header className="profile-head">
+        <div>
+          <h1>{name}</h1>
+          <p className="lead">{enrollment}{branch ? `, ${branchName(branch)}` : ''}</p>
+        </div>
+        {last && (
+          <dl className="figures">
+            <div><dt>{complete ? 'CGPA' : 'Average SGPA'}</dt><dd>{fixed(last.running)}<span>{complete ? `average of ${history.length} semesters` : `sem ${history.map(h => h.semester).join(' and ')} only`}</span></dd></div>
+            <div><dt>Semester {last.semester}</dt><dd>{fixed(last.sgpa)}<span>{change == null ? 'first on record' : `${signed(change)} since sem ${before.semester}`}</span></dd></div>
+            {newest && <div><dt>Rank in branch</dt><dd>{ordinal(newest.student.branchRank)}<span>of {inBranch(newest).length} in sem {newest.semester}</span></dd></div>}
+            {newest && <div><dt>Rank overall</dt><dd>{ordinal(newest.student.rank)}<span>of {newest.students.filter(s => s.outcome !== 'none').length} in sem {newest.semester}</span></dd></div>}
+          </dl>
+        )}
+      </header>
+
+      {history.length > 0 && (
+        <section className="section growth">
+          {history.length > 1 ? <Growth history={history} averageName={averageName} /> : <p className="muted">One semester on record, so there is no trend to draw yet.</p>}
+          <table className="table">
+            <thead><tr><th scope="col">Semester</th><th scope="col" className="num">SGPA</th><th scope="col" className="num">{averageName}</th><th scope="col">Result</th></tr></thead>
+            <tbody>
+              {[...history].reverse().map(h => (
+                <tr key={h.semester}>
+                  <th scope="row">{h.semester}{history.length > 1 && h === best && <span className="muted"> best</span>}</th>
+                  <td className="num strong">{fixed(h.sgpa)}</td>
+                  <td className="num">{fixed(h.running)}</td>
+                  <td className={h.passed ? '' : 'fail-text'}>{h.outcome}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {shown && (
+        <section className="section">
+          <div className="section-head">
+            <div>
+              <h2>Grades against the branch</h2>
+              <p>{outcomeText(shown.student)}, SGPA {fixed(shown.student.sgpa)} in semester {shown.semester}.</p>
+            </div>
+            <div className="head-tools">
+              <ul className="legend">
+                <li><i className="key-dot" />{name.split(' ')[0]}</li>
+                <li><i className="key-tick" />Branch average</li>
+              </ul>
+              {published.length > 1 && (
+                <Segmented label="Semester" value={shown.semester} onChange={setChosen} options={[...published].reverse().map(p => ({ value: p.semester, label: `Sem ${p.semester}` }))} />
+              )}
+            </div>
+          </div>
+          <SubjectComparison student={shown.student} students={shown.students} />
+        </section>
+      )}
+
+      {published.length > 0 && (
+        <section className="section">
+          <div className="section-head">
+            <div>
+              <h2>Position in {branchName(branch)}</h2>
+              <p>Each dot is a classmate. The line is the median and the shaded band holds the middle half.</p>
+            </div>
+          </div>
+          <table className="table branch-table">
+            <thead><tr><th scope="col">Semester</th><StripAxis /><th scope="col" className="num">SGPA</th><th scope="col" className="num">Branch rank</th><th scope="col" className="num">Overall rank</th></tr></thead>
+            <tbody>
+              {published.map(p => (
+                <tr key={p.semester}>
+                  <th scope="row">{p.semester}</th>
+                  <td><Strip students={inBranch(p)} name={`Semester ${p.semester}`} highlight={enrollment} onOpen={id => navigate(`/student/${id}`)} /></td>
+                  <td className="num strong">{fixed(p.student.sgpa)}</td>
+                  <td className="num">{p.student.branchRank} of {inBranch(p).length}</td>
+                  <td className="num">{p.student.rank}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
     </div>
   )
+}
+
+export default function StudentDetail() {
+  const { enrollment } = useParams()
+  const { status, results } = useResults()
+
+  if (status === 'loading') return <p className="wrap page-message" role="status">Loading profile…</p>
+  if (status === 'error') {
+    return (
+      <div className="wrap page-message" role="alert">
+        <h1>Profile could not be loaded</h1>
+        <p>Start the data service with start_dashboard.bat, then reload.</p>
+      </div>
+    )
+  }
+  if (!Object.values(results).some(list => list.some(s => s.enrollment === enrollment && s.outcome !== 'none'))) {
+    return (
+      <div className="wrap page-message" role="alert">
+        <h1>No profile for this student</h1>
+        <p>{enrollment} has no published result.</p>
+        <Link className="back" to="/students">All student profiles</Link>
+      </div>
+    )
+  }
+  return <Profile key={enrollment} enrollment={enrollment} results={results} />
 }

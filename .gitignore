@@ -54,3 +54,32 @@ desktop.ini
 Test/
 
 PROJECT_JOURNEY.md
+
+
+# Private files: never commit
+DOCUMENTS/
+data/
+*credentials*
+.env
+.env.*
+
+# Documents, spreadsheets, screenshots and recordings, anywhere in the project
+*.pdf
+*.doc
+*.docx
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+*.csv
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.bmp
+*.heic
+*.mp4
+*.mov
+*.mkv
+.playwright-mcp/
